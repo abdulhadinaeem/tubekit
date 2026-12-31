@@ -1,0 +1,9 @@
+PLAN.md
+build/
+.dart_tool/
+pubspec.lock
+.DS_Store
+.idea/
+*.iml
+.flutter-plugins
+.flutter-plugins-dependencies

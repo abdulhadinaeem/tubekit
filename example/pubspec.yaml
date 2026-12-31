@@ -1,0 +1,21 @@
+name: tubekit_example
+description: Shows what tubekit can do.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.7.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Version 9 needs Kotlin 2.2, newer than what Flutter 3.29 projects start with.
+  package_info_plus: ^8.3.1
+  tubekit:
+    path: ..
+
+dev_dependencies:
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
