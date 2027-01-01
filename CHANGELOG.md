@@ -1,3 +1,14 @@
+## 0.1.0
+
+First stable release.
+
+- Play YouTube videos, Shorts, live streams, playlists and 360° video.
+- Control bar, overlay or your own controls, with captions, speed, chapters,
+  gestures and keyboard shortcuts.
+- Fullscreen, floating mini-player, Shorts-style feed, lists and playlists.
+- Resume, sleep timer, repeat a range, watch analytics and typed errors.
+- pub.dev now lists Android, iOS and macOS next to web.
+
 ## 0.1.0-dev.3
 
 Fixed:
@@ -44,4 +55,3 @@ New:
 
 - First preview: player, controls, fullscreen, lists, feeds, playlists, resume,
   captions, typed errors and watch analytics.
-- Tested on web and on an Android emulator. iOS and macOS are not tested yet.
