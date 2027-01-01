@@ -23,6 +23,9 @@ enum TubekitErrorType {
   /// The player was not ready in time.
   timeout,
 
+  /// tubekit has no player for this platform, such as Windows or Linux.
+  unsupportedPlatform,
+
   /// Anything else. See [TubekitError.code].
   unknown,
 }

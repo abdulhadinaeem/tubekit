@@ -18,6 +18,9 @@ class TubekitCoordinator {
     if (previous != null && previous != controller) previous.pause();
   }
 
+  /// Pauses the player that plays, for example before your app plays a sound.
+  void pauseActive() => _active?.pause();
+
   /// Forgets [controller]. Called when it is disposed.
   void release(TubekitController controller) {
     if (_active == controller) _active = null;

@@ -20,6 +20,8 @@ class Home extends StatelessWidget {
       "YouTube's controls": const PlayerPage(TubekitControls.youtube),
       'Controls below the video': const PlayerPage(TubekitControls.below),
       'Controls over the video': const PlayerPage(TubekitControls.overlay),
+      'Playlist with chapters': const PlaylistPage(),
+      'Floating player': const FloatingPage(),
       'List of videos': const ListPage(),
       'Feed': const FeedPage(),
     };
@@ -143,8 +145,112 @@ class _PlayerPageState extends State<PlayerPage> {
               onPressed: _controller.enterFullscreen,
               child: const Text('Fullscreen'),
             ),
+            OutlinedButton(
+              onPressed:
+                  () => _controller.setSleepTimer(const Duration(minutes: 15)),
+              child: const Text('Sleep in 15 minutes'),
+            ),
           ],
         ),
+      ],
+    ),
+  );
+}
+
+/// Your own list of videos in one player.
+class PlaylistPage extends StatefulWidget {
+  const PlaylistPage({super.key});
+
+  @override
+  State<PlaylistPage> createState() => _PlaylistPageState();
+}
+
+class _PlaylistPageState extends State<PlaylistPage> {
+  final _controller = TubekitController(
+    source: TubekitSource.video(videos.first),
+  );
+  late final _playlist = TubekitPlaylist(
+    controller: _controller,
+    items: [for (final v in videos) TubekitSource.video(v)],
+    repeat: true,
+  );
+
+  @override
+  void dispose() {
+    _playlist.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Playlist'),
+      actions: [
+        IconButton(
+          tooltip: 'Shuffle',
+          icon: const Icon(Icons.shuffle),
+          onPressed: _playlist.shuffle,
+        ),
+      ],
+    ),
+    body: ListenableBuilder(
+      listenable: _playlist,
+      builder:
+          (_, __) => ListView(
+            children: [
+              TubekitPlayer(
+                controller: _controller,
+                controls: TubekitControls.below,
+                config: TubekitControlsConfig(
+                  playlist: _playlist,
+                  chapters: [
+                    if (_playlist.current?.videoId == videos.first)
+                      ...TubekitChapter.parse(
+                        '0:00 Hello\n5:00 Parameters\n12:00 Questions',
+                      ),
+                  ],
+                ),
+              ),
+              for (final (i, item) in _playlist.items.indexed)
+                ListTile(
+                  selected: i == _playlist.index,
+                  title: Text(item.videoId!),
+                  onTap: () => _playlist.jumpTo(i),
+                ),
+            ],
+          ),
+    ),
+  );
+}
+
+/// Scroll down while it plays.
+class FloatingPage extends StatefulWidget {
+  const FloatingPage({super.key});
+
+  @override
+  State<FloatingPage> createState() => _FloatingPageState();
+}
+
+class _FloatingPageState extends State<FloatingPage> {
+  final _controller = TubekitController(
+    source: TubekitSource.video(videos.first),
+    options: const TubekitOptions(autoPlay: true, mute: true),
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Floating player')),
+    body: ListView(
+      children: [
+        TubekitPlayer(controller: _controller, floatWhenScrolledAway: true),
+        for (var i = 1; i <= 40; i++) ListTile(title: Text('Comment $i')),
       ],
     ),
   );

@@ -95,9 +95,8 @@ const bridgeScript = r'''
 
     withApi(() => {
       if (dead) return;
-      p = new YT.Player(el, {
-        width: '100%', height: '100%', host: cfg.host,
-        videoId: cfg.videoId || undefined, playerVars: cfg.vars,
+      const options = {
+        width: '100%', height: '100%', host: cfg.host, playerVars: cfg.vars,
         events: {
           onReady: () => {
             interactive(cfg.interactive);
@@ -108,10 +107,16 @@ const bridgeScript = r'''
             run(x.data === 1 || x.data === 3);
           },
           onPlaybackRateChange: tick,
+          onPlaybackQualityChange: (x) => post({e: 'quality', d: x.data}),
           onError: (x) => post({e: 'error', d: x.data}),
           onAutoplayBlocked: () => post({e: 'autoplayBlocked'}),
         },
-      });
+      };
+      // YouTube refuses an empty id, which a playlist has.
+      if (cfg.videoId) options.videoId = cfg.videoId;
+      try {
+        p = new YT.Player(el, options);
+      } catch (_) { post({e: 'error', d: -1}); }
     }, () => post({e: 'loadFailed', d: 'The IFrame API did not load'}));
 
     return {
@@ -274,6 +279,7 @@ EngineEvent? decodeEvent(Object? name, Object? data) {
     ('state', final num s) => EngineStateChanged(s.toInt()),
     ('error', final num c) => EngineErrorCode(c.toInt()),
     ('error', final Object? c) => EngineErrorCode(int.tryParse('$c') ?? -1),
+    ('quality', final String q) => EngineQualityChanged(q),
     ('autoplayBlocked', _) => const EngineAutoplayBlocked(),
     ('loadFailed', final Object? d) => EngineLoadFailed('$d'),
     (

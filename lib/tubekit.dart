@@ -2,6 +2,7 @@
 library;
 
 export 'src/analytics.dart';
+export 'src/chapter.dart';
 export 'src/controller.dart';
 export 'src/coordinator.dart';
 export 'src/engine/engine.dart';

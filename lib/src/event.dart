@@ -44,6 +44,15 @@ class TubekitAutoplayBlocked extends TubekitEvent {
   const TubekitAutoplayBlocked();
 }
 
+/// The player entered or left fullscreen.
+class TubekitFullscreenChanged extends TubekitEvent {
+  /// Creates the event.
+  const TubekitFullscreenChanged(this.isFullscreen);
+
+  /// Whether it is fullscreen now.
+  final bool isFullscreen;
+}
+
 /// Playback failed.
 class TubekitFailed extends TubekitEvent {
   /// Creates the event.

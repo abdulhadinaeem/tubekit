@@ -56,6 +56,16 @@ class TubekitLabels {
     this.loading = 'Loading',
     this.retry = 'Try again',
     this.openInYoutube = 'Watch on YouTube',
+    this.captions = 'Captions',
+    this.off = 'Off',
+    this.close = 'Close',
+    this.next = 'Next video',
+    this.previous = 'Previous video',
+    this.skipForward = 'Skip forward',
+    this.skipBack = 'Skip back',
+    this.goToLive = 'Go to live',
+    this.volume = 'Volume',
+    this.backToPage = 'Back to the page',
     this.errorText = _defaultErrorText,
   });
 
@@ -101,6 +111,36 @@ class TubekitLabels {
   /// Button that opens YouTube.
   final String openInYoutube;
 
+  /// Captions button.
+  final String captions;
+
+  /// Choice that turns captions off.
+  final String off;
+
+  /// Closes the choices, or the floating player.
+  final String close;
+
+  /// Next button of a playlist.
+  final String next;
+
+  /// Previous button of a playlist.
+  final String previous;
+
+  /// Skip button.
+  final String skipForward;
+
+  /// Skip back button.
+  final String skipBack;
+
+  /// Announced for the live mark, which jumps to the newest moment.
+  final String goToLive;
+
+  /// Volume slider.
+  final String volume;
+
+  /// Button of the floating player that returns to its place.
+  final String backToPage;
+
   /// The message for an error.
   final String Function(TubekitError error) errorText;
 
@@ -110,6 +150,8 @@ class TubekitLabels {
     TubekitErrorType.notFound => 'This video was removed or is private.',
     TubekitErrorType.embeddingDisabled =>
       'This video is not available in this app.',
+    TubekitErrorType.unsupportedPlatform =>
+      'Videos can\'t be played on this device.',
     _ => 'This video can\'t be played.',
   };
 }

@@ -217,11 +217,11 @@ sources out of scope.
 | Setting an empty caption track didn't visibly report "off" | Captions are switched off by unloading them; confirmed by eye on web |
 | `package_info_plus` 9 needs Kotlin 2.2, newer than Flutter 3.29 projects have | README has the fix |
 | On an iPhone 11, the first load after installing typically took 13 s with `youtube-nocookie.com` and 4 s with `www.youtube.com`; both sometimes hang | The standard address is the default, and a hanging load is tried once more |
+| Creating a player with an empty `videoId` throws "Invalid video id", so playlists never loaded until dev.3 | The id is left out; the test player now throws too |
 | Positions slip back slightly while buffering | The watch tracker doesn't count them twice |
 
-**Changed from the plan:** the speed button steps through speeds instead of opening
-a menu. Loading is not limited by a pool of players: feeds keep one player per page
+**Changed from the plan:** menus replace the control bar, so they never cover the
+video. The floating player is not on web, where moving the player reloads it. Loading is not limited by a pool of players: feeds keep one player per page
 nearby, and lists create a player on tap.
 
-**Not built:** picture-in-picture, mini-player, Windows and Linux, migration
-guides, CI.
+**Not built:** picture-in-picture, Windows and Linux.

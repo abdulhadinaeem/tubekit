@@ -41,8 +41,20 @@ class TubekitThumbnail extends StatelessWidget {
   /// Texts.
   final TubekitLabels labels;
 
-  /// The file at YouTube, such as `maxresdefault`.
+  /// The file at YouTube, such as `maxresdefault`. `hqdefault` is used when the
+  /// video does not have it.
   final String fileName;
+
+  Widget _image(String name) => Image.network(
+    '${TubekitMetadata.thumbnailOf(videoId, name: name)}',
+    fit: BoxFit.cover,
+    // YouTube's image server does not allow reading the pixels on web, where an
+    // <img> element is needed instead.
+    webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
+    errorBuilder:
+        (_, __, ___) =>
+            name == 'hqdefault' ? const SizedBox() : _image('hqdefault'),
+  );
 
   @override
   Widget build(BuildContext context) => AspectRatio(
@@ -56,14 +68,7 @@ class TubekitThumbnail extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             const ColoredBox(color: Color(0xFF000000)),
-            Image.network(
-              '${TubekitMetadata.thumbnailOf(videoId, name: fileName)}',
-              fit: BoxFit.cover,
-              // YouTube's image server does not allow reading the pixels on
-              // web, where an <img> element is needed instead.
-              webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
-              errorBuilder: (_, __, ___) => const SizedBox(),
-            ),
+            _image(fileName),
             if (onTap != null)
               Center(
                 child: DecoratedBox(
@@ -108,6 +113,9 @@ class TubekitLazyPlayer extends StatefulWidget {
     this.theme = const TubekitTheme(),
     this.labels = const TubekitLabels(),
     this.createController,
+    this.config = const TubekitControlsConfig(),
+    this.thumbnailFileName = 'hqdefault',
+    this.onCreated,
   });
 
   /// What to play.
@@ -135,6 +143,15 @@ class TubekitLazyPlayer extends StatefulWidget {
   /// widget still disposes it.
   final TubekitController Function(TubekitSource source)? createController;
 
+  /// Buttons and gestures of the controls.
+  final TubekitControlsConfig config;
+
+  /// See [TubekitThumbnail.fileName].
+  final String thumbnailFileName;
+
+  /// Gives you the controller after the tap.
+  final ValueChanged<TubekitController>? onCreated;
+
   @override
   State<TubekitLazyPlayer> createState() => _TubekitLazyPlayerState();
 }
@@ -142,12 +159,17 @@ class TubekitLazyPlayer extends StatefulWidget {
 class _TubekitLazyPlayerState extends State<TubekitLazyPlayer> {
   TubekitController? _controller;
 
-  void _start() => setState(() {
+  void _start() {
+    setState(_create);
+    widget.onCreated?.call(_controller!);
+  }
+
+  void _create() {
     _controller =
         (widget.createController?.call(widget.source) ??
               TubekitController(source: widget.source, options: widget.options))
           ..play();
-  });
+  }
 
   @override
   void didUpdateWidget(TubekitLazyPlayer old) {
@@ -171,6 +193,7 @@ class _TubekitLazyPlayerState extends State<TubekitLazyPlayer> {
         ? TubekitThumbnail(
           videoId: widget.source.videoId!,
           onTap: _start,
+          fileName: widget.thumbnailFileName,
           aspectRatio: widget.aspectRatio,
           borderRadius: widget.borderRadius,
           theme: widget.theme,
@@ -179,6 +202,7 @@ class _TubekitLazyPlayerState extends State<TubekitLazyPlayer> {
         : TubekitPlayer(
           controller: c,
           controls: widget.controls,
+          config: widget.config,
           aspectRatio: widget.aspectRatio,
           borderRadius: widget.borderRadius,
           theme: widget.theme,

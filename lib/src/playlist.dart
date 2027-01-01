@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'controller.dart';
 import 'event.dart';
@@ -14,11 +15,17 @@ class TubekitPlaylist extends ChangeNotifier {
     required Iterable<TubekitSource> items,
     this.autoAdvance = true,
     this.repeat = false,
+    this.skipUnplayable = true,
   }) : _items = [...items] {
     final at = _items.indexOf(controller.source);
     _index = at < 0 ? 0 : at;
     _subscription = controller.events.listen((e) {
+      if (e is TubekitPlaying) _failures = 0;
       if (e is TubekitEnded && autoAdvance) unawaited(next());
+      if (e is TubekitFailed && skipUnplayable && !e.error.canRetry) {
+        // Stops once every item failed, or repeat would go on forever.
+        if (++_failures < _items.length) unawaited(next());
+      }
     });
   }
 
@@ -31,6 +38,10 @@ class TubekitPlaylist extends ChangeNotifier {
   /// Whether the first item follows the last.
   bool repeat;
 
+  /// Whether to go on when a video was removed or can't be embedded.
+  bool skipUnplayable;
+
+  int _failures = 0;
   final List<TubekitSource> _items;
   late final StreamSubscription<TubekitEvent> _subscription;
   late int _index;
@@ -41,6 +52,10 @@ class TubekitPlaylist extends ChangeNotifier {
   /// The item that plays, or -1 when the list is empty or its first item was
   /// removed while playing.
   int get index => _items.isEmpty ? -1 : _index;
+
+  /// The item that plays, or null.
+  TubekitSource? get current =>
+      _index >= 0 && _index < _items.length ? _items[_index] : null;
 
   /// Whether [next] does something.
   bool get hasNext =>
@@ -70,6 +85,25 @@ class TubekitPlaylist extends ChangeNotifier {
   /// Adds an item at the end.
   void add(TubekitSource item) {
     _items.add(item);
+    notifyListeners();
+  }
+
+  /// Adds an item at [index]. The current item keeps playing.
+  void insert(int index, TubekitSource item) {
+    _items.insert(index, item);
+    if (index <= _index && _items.length > 1) _index++;
+    notifyListeners();
+  }
+
+  /// Puts the items in random order, the current one first. It keeps playing.
+  void shuffle([Random? random]) {
+    final playing = current;
+    if (playing != null) _items.removeAt(_index);
+    _items.shuffle(random);
+    if (playing != null) {
+      _items.insert(0, playing);
+      _index = 0;
+    }
     notifyListeners();
   }
 

@@ -137,6 +137,15 @@ class EngineVideoData extends EngineEvent {
   final bool isLive;
 }
 
+/// YouTube changed the quality.
+class EngineQualityChanged extends EngineEvent {
+  /// Creates the event.
+  const EngineQualityChanged(this.quality);
+
+  /// Such as `hd720`.
+  final String quality;
+}
+
 /// YouTube reported an error code.
 class EngineErrorCode extends EngineEvent {
   /// Creates the event.

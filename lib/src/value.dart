@@ -46,6 +46,8 @@ class TubekitValue {
     this.isLive = false,
     this.isFullscreen = false,
     this.isAutoplayBlocked = false,
+    this.captionLanguage,
+    this.quality,
   });
 
   /// What the player is doing.
@@ -84,6 +86,13 @@ class TubekitValue {
   /// Whether the browser refused to start without a tap.
   final bool isAutoplayBlocked;
 
+  /// The language of the captions, or null when they are off.
+  final String? captionLanguage;
+
+  /// The quality YouTube plays now, such as `hd720`. Null until it tells.
+  /// It can be read but not chosen: only viewers can, in YouTube's own controls.
+  final String? quality;
+
   /// Whether commands reach the player right away.
   bool get isReady => switch (status) {
     TubekitStatus.idle || TubekitStatus.loading || TubekitStatus.error => false,
@@ -95,6 +104,7 @@ class TubekitValue {
       status == TubekitStatus.playing || status == TubekitStatus.buffering;
 
   /// A copy with some fields replaced. [error] is always replaced.
+  /// [captionLanguage] is a function, so that it can be set to null.
   TubekitValue copyWith({
     TubekitStatus? status,
     TubekitError? error,
@@ -108,6 +118,8 @@ class TubekitValue {
     bool? isLive,
     bool? isFullscreen,
     bool? isAutoplayBlocked,
+    String? Function()? captionLanguage,
+    String? quality,
   }) => TubekitValue(
     status: status ?? this.status,
     error: error,
@@ -121,11 +133,15 @@ class TubekitValue {
     isLive: isLive ?? this.isLive,
     isFullscreen: isFullscreen ?? this.isFullscreen,
     isAutoplayBlocked: isAutoplayBlocked ?? this.isAutoplayBlocked,
+    captionLanguage:
+        captionLanguage == null ? this.captionLanguage : captionLanguage(),
+    quality: quality ?? this.quality,
   );
 
   List<Object?> get _fields => [
     status, error, videoId, title, author, duration, volume, //
     isMuted, speed, isLive, isFullscreen, isAutoplayBlocked,
+    captionLanguage, quality,
   ];
 
   @override
@@ -157,6 +173,10 @@ class TubekitProgress {
 
   /// The buffered part, from 0 to 1.
   final double buffered;
+
+  /// The time left.
+  Duration get remaining =>
+      duration > position ? duration - position : Duration.zero;
 
   /// The played part, from 0 to 1.
   double get fraction =>

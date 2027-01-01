@@ -110,6 +110,7 @@ void main() {
       t,
       ListView(
         controller: scroll,
+        // ignore: deprecated_member_use
         cacheExtent: 5000,
         children: [TubekitPlayer(controller: c), const SizedBox(height: 3000)],
       ),
@@ -167,6 +168,7 @@ void main() {
       t,
       ListView(
         controller: scroll,
+        // ignore: deprecated_member_use
         cacheExtent: 5000,
         children: [
           const SizedBox(height: 1500),
@@ -216,6 +218,10 @@ void main() {
     expect(find.text('1:05 / 1:40'), findsOneWidget);
     await t.tap(find.bySemanticsLabel('Play'));
     await t.tap(find.bySemanticsLabel('Playback speed, 1x'));
+    await t.pump();
+    expect(find.byType(TubekitSeekBar), findsNothing);
+    await t.tap(find.text('1.25x'));
+    await t.pump();
     await t.tap(find.bySemanticsLabel('Mute'));
     await t.pump();
     expect(find.bySemanticsLabel('Unmute'), findsOneWidget);

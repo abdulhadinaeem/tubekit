@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import '../chapter.dart';
 import '../controller.dart';
+import '../playlist.dart';
 import '../value.dart';
 import 'icons.dart';
 import 'theme.dart';
@@ -33,17 +36,81 @@ String formatTubekitDuration(Duration d) {
   return h > 0 ? '$h:${two(m)}:${two(s)}' : '$m:${two(s)}';
 }
 
-/// A bar with play, time, position, speed, sound and fullscreen. Place it
-/// anywhere: it only needs the controller.
-class TubekitControlBar extends StatelessWidget {
+/// Which buttons the controls have and how gestures behave. Used by
+/// [TubekitControls.below] and [TubekitControls.overlay].
+@immutable
+class TubekitControlsConfig {
+  /// Creates a configuration.
+  const TubekitControlsConfig({
+    this.speeds = const [0.5, 0.75, 1, 1.25, 1.5, 2],
+    this.showTime = true,
+    this.showCaptions = true,
+    this.showMute = true,
+    this.showFullscreen = true,
+    this.showSkip = false,
+    this.skipStep = const Duration(seconds: 10),
+    this.hideAfter = const Duration(seconds: 3),
+    this.holdSpeed = 2,
+    this.chapters = const [],
+    this.playlist,
+    this.leading = const [],
+    this.trailing = const [],
+  });
+
+  /// The speeds to choose from. Empty hides the button.
+  final List<double> speeds;
+
+  /// Whether to show the time.
+  final bool showTime;
+
+  /// Whether to show the captions button.
+  final bool showCaptions;
+
+  /// Whether to show the sound button.
+  final bool showMute;
+
+  /// Whether to show the fullscreen button.
+  final bool showFullscreen;
+
+  /// Whether to show buttons that skip by [skipStep], where there is room.
+  final bool showSkip;
+
+  /// How far skip buttons and a double tap jump.
+  final Duration skipStep;
+
+  /// How long overlay controls stay while playing.
+  final Duration hideAfter;
+
+  /// The speed while a finger is held on the video, in overlay controls. Null
+  /// turns this off.
+  final double? holdSpeed;
+
+  /// Marked on the seek bar. See [TubekitChapter.parse].
+  final List<TubekitChapter> chapters;
+
+  /// Adds buttons for the next and the previous video.
+  final TubekitPlaylist? playlist;
+
+  /// Your own buttons, after the play button.
+  final List<Widget> leading;
+
+  /// Your own buttons, before the fullscreen button.
+  final List<Widget> trailing;
+}
+
+enum _Choices { none, speed, captions }
+
+/// A bar with play, time, position, captions, speed, sound and fullscreen.
+/// Place it anywhere: it only needs the controller. Buttons that do not fit
+/// are left out.
+class TubekitControlBar extends StatefulWidget {
   /// Creates a bar.
   const TubekitControlBar({
     super.key,
     required this.controller,
     this.theme = const TubekitTheme(),
     this.labels = const TubekitLabels(),
-    this.speeds = const [0.5, 1, 1.25, 1.5, 2],
-    this.showFullscreen = true,
+    this.config = const TubekitControlsConfig(),
     this.transparent = false,
   });
 
@@ -56,79 +123,220 @@ class TubekitControlBar extends StatelessWidget {
   /// Texts.
   final TubekitLabels labels;
 
-  /// The speeds that the speed button goes through. Empty hides it.
-  final List<double> speeds;
-
-  /// Whether to show the fullscreen button.
-  final bool showFullscreen;
+  /// Which buttons to show.
+  final TubekitControlsConfig config;
 
   /// Whether to leave out the background.
   final bool transparent;
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: transparent ? const Color(0x00000000) : theme.background,
-    child: DefaultTextStyle(
-      style: theme.textStyle.copyWith(color: theme.foreground),
-      maxLines: 1,
-      child: ValueListenableBuilder(
-        valueListenable: controller,
-        builder:
-            (context, v, _) => LayoutBuilder(
-              builder: (context, constraints) {
-                final roomy = constraints.maxWidth >= 300;
-                return Row(
-                  children: [
-                    playButton(controller, v, theme, labels),
-                    if (v.isLive)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Text(
-                          labels.live,
-                          style: TextStyle(color: theme.accent),
-                        ),
-                      )
-                    else if (roomy)
-                      _Time(controller),
-                    Expanded(
-                      child:
-                          v.isLive
-                              ? const SizedBox()
-                              : TubekitSeekBar(
-                                controller: controller,
-                                theme: theme,
-                                labels: labels,
-                              ),
+  State<TubekitControlBar> createState() => _TubekitControlBarState();
+}
+
+class _TubekitControlBarState extends State<TubekitControlBar> {
+  var _choices = _Choices.none;
+  List<TubekitCaptionTrack> _tracks = const [];
+
+  /// The position while dragging.
+  Duration? _dragged;
+
+  TubekitController get _c => widget.controller;
+  TubekitLabels get _labels => widget.labels;
+
+  Future<void> _showCaptions() async {
+    final tracks = await _c.captionTracks();
+    if (!mounted) return;
+    setState(() {
+      _tracks = tracks;
+      _choices = _Choices.captions;
+    });
+  }
+
+  void _close() => setState(() => _choices = _Choices.none);
+
+  ControlButton _button(ControlIcon icon, String label, VoidCallback onTap) =>
+      ControlButton(
+        icon: icon,
+        label: label,
+        onTap: onTap,
+        theme: widget.theme,
+      );
+
+  /// Replaces the bar, so that nothing has to cover the video.
+  Widget _choiceRow(TubekitValue v) {
+    Widget choice(String text, bool selected, VoidCallback onTap) => TapTarget(
+      label: text,
+      selected: selected,
+      onTap: () {
+        onTap();
+        _close();
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: selected ? widget.theme.accent : null,
+            fontWeight: selected ? FontWeight.bold : null,
+          ),
+        ),
+      ),
+    );
+    return Row(
+      children: [
+        _button(ControlIcon.close, _labels.close, _close),
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                if (_choices == _Choices.speed)
+                  for (final s in widget.config.speeds)
+                    choice(
+                      _speedText(s),
+                      (s - v.speed).abs() < 0.01,
+                      () => _c.setSpeed(s),
+                    )
+                else ...[
+                  choice(
+                    _labels.off,
+                    v.captionLanguage == null,
+                    () => _c.setCaptions(null),
+                  ),
+                  for (final t in _tracks)
+                    choice(
+                      t.name,
+                      v.captionLanguage == t.languageCode,
+                      () => _c.setCaptions(t.languageCode),
                     ),
-                    if (speeds.isNotEmpty && !v.isLive && roomy)
-                      _SpeedButton(controller, v.speed, speeds, labels),
-                    ControlButton(
-                      icon: v.isMuted ? ControlIcon.muted : ControlIcon.volume,
-                      label: v.isMuted ? labels.unmute : labels.mute,
-                      onTap: v.isMuted ? controller.unmute : controller.mute,
-                      theme: theme,
-                    ),
-                    if (showFullscreen)
-                      ControlButton(
-                        icon:
-                            v.isFullscreen
-                                ? ControlIcon.collapse
-                                : ControlIcon.expand,
-                        label:
-                            v.isFullscreen
-                                ? labels.exitFullscreen
-                                : labels.enterFullscreen,
-                        onTap: controller.toggleFullscreen,
-                        theme: theme,
-                      ),
-                  ],
-                );
-              },
+                ],
+              ],
             ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Shrinks long text, so that the buttons always fit.
+  Widget _fit(double width, Widget text) => ConstrainedBox(
+    constraints: BoxConstraints(maxWidth: width),
+    child: FittedBox(fit: BoxFit.scaleDown, child: text),
+  );
+
+  Widget _bar(TubekitValue v, double width) {
+    final config = widget.config;
+    // The overlay has these two in the middle of the video.
+    final playlist = widget.transparent ? null : config.playlist;
+    final hasPlaylist = playlist != null && width >= 300;
+    final hasSkip =
+        config.showSkip && !v.isLive && width >= (hasPlaylist ? 560 : 440);
+    final hasMenus = width >= (hasPlaylist ? 390 : 300);
+    final fullTime = width >= 420 + (hasPlaylist ? 88 : 0) + (hasSkip ? 88 : 0);
+    return Row(
+      children: [
+        if (hasPlaylist)
+          _button(ControlIcon.previous, _labels.previous, playlist.previous),
+        playButton(_c, v, widget.theme, _labels),
+        if (hasPlaylist) _button(ControlIcon.next, _labels.next, playlist.next),
+        if (hasSkip) ...[
+          _button(
+            ControlIcon.back,
+            _labels.skipBack,
+            () => _c.seekBy(-config.skipStep),
+          ),
+          _button(
+            ControlIcon.forward,
+            _labels.skipForward,
+            () => _c.seekBy(config.skipStep),
+          ),
+        ],
+        ...config.leading,
+        if (v.isLive)
+          TapTarget(
+            label: _labels.goToLive,
+            onTap: _c.goToLive,
+            child: _fit(
+              80,
+              Text(_labels.live, style: TextStyle(color: widget.theme.accent)),
+            ),
+          )
+        else if (config.showTime && width >= 300)
+          _fit(
+            fullTime ? 150 : 62,
+            _Time(_c, dragged: _dragged, full: fullTime),
+          ),
+        Expanded(
+          child:
+              v.isLive
+                  ? const SizedBox()
+                  : TubekitSeekBar(
+                    controller: _c,
+                    theme: widget.theme,
+                    labels: _labels,
+                    chapters: config.chapters,
+                    onDrag: (p) => setState(() => _dragged = p),
+                  ),
+        ),
+        if (config.showCaptions && hasMenus)
+          ControlButton(
+            icon: ControlIcon.captions,
+            label: _labels.captions,
+            onTap: _showCaptions,
+            theme: widget.theme,
+            color: v.captionLanguage == null ? null : widget.theme.accent,
+          ),
+        if (config.speeds.isNotEmpty && !v.isLive && hasMenus)
+          TapTarget(
+            label: '${_labels.speed}, ${_speedText(v.speed)}',
+            onTap: () => setState(() => _choices = _Choices.speed),
+            child: _fit(44, Text(_speedText(v.speed))),
+          ),
+        if (config.showMute)
+          _button(
+            v.isMuted ? ControlIcon.muted : ControlIcon.volume,
+            v.isMuted ? _labels.unmute : _labels.mute,
+            v.isMuted ? _c.unmute : _c.mute,
+          ),
+        ...config.trailing,
+        if (config.showFullscreen)
+          _button(
+            v.isFullscreen ? ControlIcon.collapse : ControlIcon.expand,
+            v.isFullscreen ? _labels.exitFullscreen : _labels.enterFullscreen,
+            _c.toggleFullscreen,
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => MediaQuery.withClampedTextScaling(
+    maxScaleFactor: 1.3, // The bar has one line.
+    child: ColoredBox(
+      color:
+          widget.transparent
+              ? const Color(0x00000000)
+              : widget.theme.background,
+      child: DefaultTextStyle(
+        style: widget.theme.textStyle.copyWith(color: widget.theme.foreground),
+        maxLines: 1,
+        child: ValueListenableBuilder(
+          valueListenable: _c,
+          builder:
+              (context, v, _) =>
+                  _choices == _Choices.none
+                      ? LayoutBuilder(
+                        builder: (_, size) => _bar(v, size.maxWidth),
+                      )
+                      : _choiceRow(v),
+        ),
       ),
     ),
   );
 }
+
+String _speedText(double speed) =>
+    '${speed.toString().replaceAll(RegExp(r'\.0$'), '')}x';
 
 /// The play button for the current state.
 Widget playButton(
@@ -156,41 +364,23 @@ Widget playButton(
 }
 
 class _Time extends StatelessWidget {
-  const _Time(this.controller);
+  const _Time(this.controller, {required this.dragged, required this.full});
   final TubekitController controller;
+  final Duration? dragged;
+  final bool full;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: controller.progress,
-    builder:
-        (_, p, __) => Text(
-          '${formatTubekitDuration(p.position)} / '
-          '${formatTubekitDuration(p.duration)}',
-          textDirection: TextDirection.ltr,
-          style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
-        ),
+    builder: (_, p, __) {
+      final at = formatTubekitDuration(dragged ?? p.position);
+      return Text(
+        full ? '$at / ${formatTubekitDuration(p.duration)}' : at,
+        textDirection: TextDirection.ltr,
+        style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
+      );
+    },
   );
-}
-
-class _SpeedButton extends StatelessWidget {
-  const _SpeedButton(this.controller, this.speed, this.speeds, this.labels);
-  final TubekitController controller;
-  final double speed;
-  final List<double> speeds;
-  final TubekitLabels labels;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = '${speed.toString().replaceAll(RegExp(r'\.0$'), '')}x';
-    return TapTarget(
-      label: '${labels.speed}, $text',
-      onTap: () {
-        final next = speeds.where((s) => s > speed + 0.001);
-        controller.setSpeed(next.isEmpty ? speeds.first : next.first);
-      },
-      child: Text(text),
-    );
-  }
 }
 
 /// A seek bar with the buffered part. Always runs from left to right, as video
@@ -202,6 +392,8 @@ class TubekitSeekBar extends StatefulWidget {
     required this.controller,
     this.theme = const TubekitTheme(),
     this.labels = const TubekitLabels(),
+    this.chapters = const [],
+    this.onDrag,
   });
 
   /// The player.
@@ -212,6 +404,12 @@ class TubekitSeekBar extends StatefulWidget {
 
   /// Texts.
   final TubekitLabels labels;
+
+  /// Marked on the bar.
+  final List<TubekitChapter> chapters;
+
+  /// The position under the finger while dragging, then null.
+  final ValueChanged<Duration?>? onDrag;
 
   @override
   State<TubekitSeekBar> createState() => _TubekitSeekBarState();
@@ -235,6 +433,13 @@ class _TubekitSeekBarState extends State<TubekitSeekBar> {
     if (duration > Duration.zero) unawaited(_c.seekTo(duration * fraction));
   }
 
+  void _dragTo(double? fraction) {
+    setState(() => _drag = fraction);
+    widget.onDrag?.call(
+      fraction == null ? null : _c.progress.value.duration * fraction,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: _c.progress,
@@ -253,16 +458,14 @@ class _TubekitSeekBarState extends State<TubekitSeekBar> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: (d) => _seek(_at(d.localPosition.dx)),
-          onHorizontalDragStart:
-              (d) => setState(() => _drag = _at(d.localPosition.dx)),
-          onHorizontalDragUpdate:
-              (d) => setState(() => _drag = _at(d.localPosition.dx)),
+          onHorizontalDragStart: (d) => _dragTo(_at(d.localPosition.dx)),
+          onHorizontalDragUpdate: (d) => _dragTo(_at(d.localPosition.dx)),
           onHorizontalDragEnd: (_) {
             final to = _drag;
-            setState(() => _drag = null);
+            _dragTo(null);
             if (to != null) _seek(to);
           },
-          onHorizontalDragCancel: () => setState(() => _drag = null),
+          onHorizontalDragCancel: () => _dragTo(null),
           child: SizedBox(
             height: 44,
             child: CustomPaint(
@@ -271,6 +474,12 @@ class _TubekitSeekBarState extends State<TubekitSeekBar> {
                 buffered: p.buffered,
                 dragging: _drag != null,
                 theme: widget.theme,
+                marks: [
+                  if (p.duration > Duration.zero)
+                    for (final c in widget.chapters)
+                      if (c.start > Duration.zero && c.start < p.duration)
+                        c.start.inMilliseconds / p.duration.inMilliseconds,
+                ],
               ),
             ),
           ),
@@ -286,12 +495,14 @@ class _SeekPainter extends CustomPainter {
     required this.buffered,
     required this.dragging,
     required this.theme,
+    this.marks = const [],
   });
 
   final double played;
   final double buffered;
   final bool dragging;
   final TubekitTheme theme;
+  final List<double> marks;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -312,6 +523,16 @@ class _SeekPainter extends CustomPainter {
     bar(1, theme.track);
     bar(buffered.clamp(0, 1), theme.track);
     bar(played, theme.accent);
+    for (final m in marks) {
+      canvas.drawRect(
+        Rect.fromCenter(
+          center: Offset(pad + width * m, y),
+          width: 2,
+          height: 8,
+        ),
+        Paint()..color = theme.foreground,
+      );
+    }
     canvas.drawCircle(
       Offset(pad + width * played, y),
       dragging ? 9 : 6,
@@ -324,19 +545,20 @@ class _SeekPainter extends CustomPainter {
       old.played != played ||
       old.buffered != buffered ||
       old.dragging != dragging ||
+      !listEquals(old.marks, marks) ||
       old.theme != theme;
 }
 
-/// Controls on top of the video. See [TubekitControls.overlay].
-class OverlayControls extends StatefulWidget {
-  /// Creates the controls.
-  const OverlayControls({
+/// A slider for the volume. iOS does not let apps change the volume of a
+/// player, so leave it out there.
+class TubekitVolumeSlider extends StatelessWidget {
+  /// Creates a slider.
+  const TubekitVolumeSlider({
     super.key,
     required this.controller,
-    required this.theme,
-    required this.labels,
-    this.seekStep = const Duration(seconds: 10),
-    this.hideAfter = const Duration(seconds: 3),
+    this.theme = const TubekitTheme(),
+    this.labels = const TubekitLabels(),
+    this.width = 120,
   });
 
   /// The player.
@@ -348,11 +570,74 @@ class OverlayControls extends StatefulWidget {
   /// Texts.
   final TubekitLabels labels;
 
-  /// How far a double tap jumps.
-  final Duration seekStep;
+  /// The width.
+  final double width;
 
-  /// How long the controls stay while playing.
-  final Duration hideAfter;
+  void _set(double dx) {
+    const pad = _TubekitSeekBarState._padding;
+    final to = ((dx - pad) / (width - 2 * pad)).clamp(0.0, 1.0);
+    final c = controller;
+    if (c.value.isMuted && to > 0) unawaited(c.unmute());
+    unawaited(c.changeVolumeBy((to * 100).round() - c.value.volume));
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: controller,
+    builder: (context, v, _) {
+      final volume = v.isMuted ? 0 : v.volume;
+      return Semantics(
+        slider: true,
+        label: labels.volume,
+        value: '$volume%',
+        increasedValue: '${(volume + 10).clamp(0, 100)}%',
+        decreasedValue: '${(volume - 10).clamp(0, 100)}%',
+        onIncrease: () => controller.changeVolumeBy(10),
+        onDecrease: () => controller.changeVolumeBy(-10),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (d) => _set(d.localPosition.dx),
+          onHorizontalDragUpdate: (d) => _set(d.localPosition.dx),
+          child: SizedBox(
+            width: width,
+            height: 44,
+            child: CustomPaint(
+              painter: _SeekPainter(
+                played: volume / 100,
+                buffered: 0,
+                dragging: false,
+                theme: theme,
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Controls on top of the video. See [TubekitControls.overlay].
+class OverlayControls extends StatefulWidget {
+  /// Creates the controls.
+  const OverlayControls({
+    super.key,
+    required this.controller,
+    required this.theme,
+    required this.labels,
+    this.config = const TubekitControlsConfig(),
+  });
+
+  /// The player.
+  final TubekitController controller;
+
+  /// Colors and sizes.
+  final TubekitTheme theme;
+
+  /// Texts.
+  final TubekitLabels labels;
+
+  /// Buttons and gestures.
+  final TubekitControlsConfig config;
 
   @override
   State<OverlayControls> createState() => _OverlayControlsState();
@@ -362,6 +647,13 @@ class _OverlayControlsState extends State<OverlayControls> {
   bool _visible = true;
   Timer? _timer;
   bool _wasPlaying = false;
+
+  /// The jump of a double tap, shown for a moment.
+  Duration? _jump;
+  Timer? _jumpTimer;
+
+  /// The speed to go back to when the finger is lifted.
+  double? _speedBefore;
 
   TubekitController get _c => widget.controller;
 
@@ -385,7 +677,10 @@ class _OverlayControlsState extends State<OverlayControls> {
   void _restart() {
     _timer?.cancel();
     if (!_visible || !_c.value.isPlaying) return;
-    _timer = Timer(widget.hideAfter, () => setState(() => _visible = false));
+    _timer = Timer(
+      widget.config.hideAfter,
+      () => setState(() => _visible = false),
+    );
   }
 
   void _toggle() {
@@ -396,21 +691,85 @@ class _OverlayControlsState extends State<OverlayControls> {
   @override
   void dispose() {
     _timer?.cancel();
+    _jumpTimer?.cancel();
+    _release();
     if (!_c.isDisposed) _c.removeListener(_onChange);
     super.dispose();
+  }
+
+  void _skip(Duration step) {
+    unawaited(_c.seekBy(step));
+    _jumpTimer?.cancel();
+    setState(() => _jump = step);
+    _jumpTimer = Timer(
+      const Duration(milliseconds: 600),
+      () => setState(() => _jump = null),
+    );
+  }
+
+  void _hold() {
+    final speed = widget.config.holdSpeed;
+    if (speed == null || !_c.value.isPlaying || _c.value.isLive) return;
+    _speedBefore = _c.value.speed;
+    unawaited(_c.setSpeed(speed));
+  }
+
+  void _release() {
+    final speed = _speedBefore;
+    _speedBefore = null;
+    if (speed != null) unawaited(_c.setSpeed(speed));
+  }
+
+  /// A mouse that moves over the video shows the controls.
+  void _hover() {
+    if (!_visible) setState(() => _visible = true);
+    _restart();
   }
 
   Widget _side(Duration step) => Expanded(
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _toggle,
-      onDoubleTap: () => _c.seekBy(step),
+      onDoubleTap: () => _skip(step),
+      onLongPressStart: (_) => _hold(),
+      onLongPressEnd: (_) => _release(),
+      onLongPressCancel: _release,
     ),
   );
+
+  Widget _center(TubekitValue v) {
+    if (!v.isReady) return const SizedBox();
+    final playlist = widget.config.playlist;
+    final size = widget.theme.iconSize;
+    ControlButton button(ControlIcon icon, String label, VoidCallback onTap) =>
+        ControlButton(
+          icon: icon,
+          label: label,
+          onTap: onTap,
+          theme: widget.theme,
+          size: size * 1.3,
+        );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 20,
+      children: [
+        if (playlist != null)
+          button(
+            ControlIcon.previous,
+            widget.labels.previous,
+            playlist.previous,
+          ),
+        playButton(_c, v, widget.theme, widget.labels, size: size * 2),
+        if (playlist != null)
+          button(ControlIcon.next, widget.labels.next, playlist.next),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Listener(
     onPointerDown: (_) => _restart(),
+    onPointerHover: (_) => _hover(),
     child: Stack(
       fit: StackFit.expand,
       children: [
@@ -421,9 +780,26 @@ class _OverlayControlsState extends State<OverlayControls> {
           excludeSemantics: true,
           child: Row(
             textDirection: TextDirection.ltr,
-            children: [_side(-widget.seekStep), _side(widget.seekStep)],
+            children: [
+              _side(-widget.config.skipStep),
+              _side(widget.config.skipStep),
+            ],
           ),
         ),
+        if (_jump case final jump?)
+          IgnorePointer(
+            child: Align(
+              // Time runs from left to right in every language.
+              alignment: Alignment(jump.isNegative ? -0.7 : 0.7, 0),
+              child: Text(
+                '${jump.isNegative ? '-' : '+'}${jump.inSeconds.abs()}',
+                style: widget.theme.textStyle.copyWith(
+                  color: widget.theme.foreground,
+                  fontSize: 22,
+                ),
+              ),
+            ),
+          ),
         IgnorePointer(
           ignoring: !_visible,
           child: ExcludeSemantics(
@@ -441,17 +817,7 @@ class _OverlayControlsState extends State<OverlayControls> {
                   Center(
                     child: ValueListenableBuilder(
                       valueListenable: _c,
-                      builder:
-                          (_, v, __) =>
-                              v.isReady
-                                  ? playButton(
-                                    _c,
-                                    v,
-                                    widget.theme,
-                                    widget.labels,
-                                    size: widget.theme.iconSize * 2,
-                                  )
-                                  : const SizedBox(),
+                      builder: (_, v, __) => _center(v),
                     ),
                   ),
                   Positioned(
@@ -462,6 +828,7 @@ class _OverlayControlsState extends State<OverlayControls> {
                       controller: _c,
                       theme: widget.theme,
                       labels: widget.labels,
+                      config: widget.config,
                       transparent: true,
                     ),
                   ),
@@ -475,15 +842,55 @@ class _OverlayControlsState extends State<OverlayControls> {
   );
 }
 
-/// Space or K plays, arrows seek, M mutes, F toggles fullscreen.
-Map<ShortcutActivator, VoidCallback> playerShortcuts(TubekitController c) => {
-  const SingleActivator(LogicalKeyboardKey.space): c.togglePlay,
-  const SingleActivator(LogicalKeyboardKey.keyK): c.togglePlay,
-  const SingleActivator(LogicalKeyboardKey.arrowRight):
-      () => c.seekBy(const Duration(seconds: 5)),
-  const SingleActivator(LogicalKeyboardKey.arrowLeft):
-      () => c.seekBy(const Duration(seconds: -5)),
-  const SingleActivator(LogicalKeyboardKey.keyM):
-      () => c.value.isMuted ? c.unmute() : c.mute(),
-  const SingleActivator(LogicalKeyboardKey.keyF): c.toggleFullscreen,
-};
+/// The shortcuts of youtube.com: space or K plays, the arrows and J and L seek,
+/// up and down change the volume, 0 to 9 jump, M mutes, C shows captions,
+/// < and > change the speed, F toggles fullscreen and Escape leaves it.
+Map<ShortcutActivator, VoidCallback> playerShortcuts(
+  TubekitController c, {
+  List<double> speeds = const [0.5, 0.75, 1, 1.25, 1.5, 2],
+}) {
+  VoidCallback seek(int seconds) => () => c.seekBy(Duration(seconds: seconds));
+  void speed(bool faster) {
+    final now = c.value.speed;
+    final next =
+        faster
+            ? speeds.where((s) => s > now + 0.01).firstOrNull
+            : speeds.where((s) => s < now - 0.01).lastOrNull;
+    if (next != null) unawaited(c.setSpeed(next));
+  }
+
+  const digits = [
+    LogicalKeyboardKey.digit0,
+    LogicalKeyboardKey.digit1,
+    LogicalKeyboardKey.digit2,
+    LogicalKeyboardKey.digit3,
+    LogicalKeyboardKey.digit4,
+    LogicalKeyboardKey.digit5,
+    LogicalKeyboardKey.digit6,
+    LogicalKeyboardKey.digit7,
+    LogicalKeyboardKey.digit8,
+    LogicalKeyboardKey.digit9,
+  ];
+  return {
+    const SingleActivator(LogicalKeyboardKey.space): c.togglePlay,
+    const SingleActivator(LogicalKeyboardKey.keyK): c.togglePlay,
+    const SingleActivator(LogicalKeyboardKey.arrowRight): seek(5),
+    const SingleActivator(LogicalKeyboardKey.arrowLeft): seek(-5),
+    const SingleActivator(LogicalKeyboardKey.keyL): seek(10),
+    const SingleActivator(LogicalKeyboardKey.keyJ): seek(-10),
+    const SingleActivator(LogicalKeyboardKey.arrowUp):
+        () => c.changeVolumeBy(5),
+    const SingleActivator(LogicalKeyboardKey.arrowDown):
+        () => c.changeVolumeBy(-5),
+    const SingleActivator(LogicalKeyboardKey.keyM):
+        () => c.value.isMuted ? c.unmute() : c.mute(),
+    const SingleActivator(LogicalKeyboardKey.keyC): c.toggleCaptions,
+    const SingleActivator(LogicalKeyboardKey.keyF): c.toggleFullscreen,
+    const SingleActivator(LogicalKeyboardKey.escape): c.exitFullscreen,
+    const CharacterActivator('>'): () => speed(true),
+    const CharacterActivator('<'): () => speed(false),
+    for (final (i, key) in digits.indexed)
+      SingleActivator(key):
+          () => c.seekTo(c.progress.value.duration * (i / 10)),
+  };
+}

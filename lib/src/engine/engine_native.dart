@@ -78,6 +78,9 @@ class WebViewEngine extends PlayerEngine with BridgeMixin {
 
   @override
   Future<void> load(EngineConfig config) async {
+    if (WebViewPlatform.instance == null) {
+      throw UnsupportedError('tubekit has no player for this platform');
+    }
     final gen = nextGeneration();
     // Hosts are case-insensitive and browsers lower them, so the origin must
     // be lower case to match.

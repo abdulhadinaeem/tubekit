@@ -128,6 +128,35 @@ class _CheckState extends State<Check> {
       await Future<void>.delayed(const Duration(seconds: 4));
       return (tracks.isNotEmpty, [for (final t in tracks) t.name]);
     });
+    await _check('captions state and toggle', () async {
+      final on = await c.toggleCaptions();
+      final language = c.value.captionLanguage;
+      final off = !await c.toggleCaptions();
+      return (on && off && language != null, '$language');
+    });
+    await _check('speeds, quality and ready', () async {
+      final speeds = await c.availableSpeeds();
+      await _until(() => c.value.quality != null, 5);
+      return (
+        speeds.contains(2) && await c.waitUntilReady(),
+        '$speeds quality=${c.value.quality}',
+      );
+    });
+    await _check('repeat range', () async {
+      await c.setRepeatRange(
+        const Duration(seconds: 100),
+        const Duration(seconds: 103),
+      );
+      var repeats = 0;
+      for (var i = 0; i < 2; i++) {
+        final near = await _until(() => position() > 102000);
+        final back = await _until(() => position() < 101500);
+        if (near && back && position() >= 99000) repeats++;
+      }
+      c.clearRepeatRange();
+      final on = await _until(() => playing() && position() > 104000);
+      return (repeats == 2 && on, '$repeats repeats, then ${position()}ms');
+    });
     await _check('pause and resume position', () async {
       await c.pause();
       final paused = await _until(
@@ -163,6 +192,23 @@ class _CheckState extends State<Check> {
       await c.load(TubekitSource.video(short));
       final ok = await _until(playing);
       return (error != null && ok, '$error, then ${c.value.status.name}');
+    });
+    await _check('YouTube playlist', () async {
+      c = _show(TubekitSource.playlist('UU_x5XG1OV2P6uZZ5FSM9Ttw'));
+      await _until(() => playing() || c.value.error != null);
+      if (c.value.error case final e?) return (false, e);
+      final ids = await c.playlistVideoIds();
+      final first = await c.playlistIndex();
+      await c.nextVideo();
+      var second = first;
+      for (var i = 0; i < 100 && second == first; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        second = await c.playlistIndex();
+      }
+      return (
+        ids.length > 1 && first == 0 && second == 1,
+        '${ids.length} videos, $first -> $second',
+      );
     });
     await _check('metadata', () async {
       final m = await TubekitMetadata.fetch(short);

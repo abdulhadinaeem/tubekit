@@ -62,6 +62,17 @@ class TubekitSource {
           ? Uri.https('www.youtube.com', '/watch', {'v': videoId})
           : Uri.https('www.youtube.com', '/playlist', {'list': playlistId});
 
+  /// A short link to share, such as `https://youtu.be/M7lc1UVf-VE?t=90`.
+  Uri shareUrl({Duration? at}) {
+    if (videoId == null) return watchUrl;
+    final seconds = at?.inSeconds ?? 0;
+    return Uri.https(
+      'youtu.be',
+      '/$videoId',
+      seconds > 0 ? {'t': '$seconds'} : null,
+    );
+  }
+
   /// Reads a watch, short, live, embed, music or `youtu.be` link, or a bare id.
   /// Returns null when [input] is none of these.
   ///

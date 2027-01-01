@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/widgets.dart';
 import '../controller.dart';
+import '../event.dart';
 import '../options.dart';
 import '../source.dart';
 import 'controls.dart';
@@ -26,6 +27,10 @@ class TubekitFeed extends StatefulWidget {
     this.createController,
     this.pageBuilder,
     this.onPageChanged,
+    this.tapToPause = true,
+    this.autoAdvance = false,
+    this.onNearEnd,
+    this.nearEnd = 3,
   }) : assert(preload >= 0);
 
   /// How many videos there are.
@@ -69,6 +74,20 @@ class TubekitFeed extends StatefulWidget {
   /// Called when another page is on screen.
   final ValueChanged<int>? onPageChanged;
 
+  /// Whether a tap on the video pauses or plays it. Only with
+  /// [TubekitControls.none].
+  final bool tapToPause;
+
+  /// Moves to the next page when a video ends, rather than repeating it.
+  final bool autoAdvance;
+
+  /// Called when only [nearEnd] pages are left, to load more. Called once for
+  /// each [itemCount].
+  final VoidCallback? onNearEnd;
+
+  /// When [onNearEnd] is called.
+  final int nearEnd;
+
   @override
   State<TubekitFeed> createState() => _TubekitFeedState();
 }
@@ -77,12 +96,42 @@ class _TubekitFeedState extends State<TubekitFeed> {
   late final PageController _pages = widget.pageController ?? PageController();
   final _controllers = <int, TubekitController>{};
   late int _current = _pages.initialPage;
+  int _askedAt = -1;
 
   @override
   void initState() {
     super.initState();
     _update();
     _play();
+    _checkEnd();
+  }
+
+  void _checkEnd() {
+    final count = widget.itemCount;
+    if (widget.onNearEnd == null ||
+        _askedAt == count ||
+        count - 1 - _current > widget.nearEnd) {
+      return;
+    }
+    _askedAt = count;
+    // Not while building, as it will likely call setState.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onNearEnd?.call();
+    });
+  }
+
+  void _onEnded(TubekitController c) {
+    if (!widget.autoAdvance ||
+        _controllers[_current] != c ||
+        _current >= widget.itemCount - 1) {
+      return;
+    }
+    unawaited(
+      _pages.nextPage(
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      ),
+    );
   }
 
   /// Not on every rebuild, or a video paused by the viewer would start again.
@@ -97,6 +146,7 @@ class _TubekitFeedState extends State<TubekitFeed> {
       return !keep;
     });
     _update();
+    _checkEnd();
   }
 
   /// The player widget still uses it in this frame.
@@ -120,9 +170,13 @@ class _TubekitFeedState extends State<TubekitFeed> {
     ) {
       if (!near(i) || _controllers.containsKey(i)) continue;
       final source = widget.sourceAt(i);
-      _controllers[i] =
-          widget.createController?.call(source) ??
-          TubekitController(source: source, options: widget.options);
+      final c =
+          _controllers[i] =
+              widget.createController?.call(source) ??
+              TubekitController(source: source, options: widget.options);
+      c.events.listen((e) {
+        if (e is TubekitEnded) _onEnded(c);
+      });
     }
   }
 
@@ -133,6 +187,7 @@ class _TubekitFeedState extends State<TubekitFeed> {
       _update();
     });
     _play();
+    _checkEnd();
     widget.onPageChanged?.call(index);
   }
 
@@ -159,11 +214,18 @@ class _TubekitFeedState extends State<TubekitFeed> {
       final player = Center(
         child:
             c != null
-                ? TubekitPlayer(
+                ? GestureDetector(
                   key: ValueKey(c),
-                  controller: c,
-                  controls: widget.controls,
-                  aspectRatio: widget.aspectRatio,
+                  onTap:
+                      widget.tapToPause &&
+                              widget.controls == TubekitControls.none
+                          ? c.togglePlay
+                          : null,
+                  child: TubekitPlayer(
+                    controller: c,
+                    controls: widget.controls,
+                    aspectRatio: widget.aspectRatio,
+                  ),
                 )
                 : id != null
                 ? TubekitThumbnail(videoId: id, aspectRatio: widget.aspectRatio)

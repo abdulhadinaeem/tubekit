@@ -14,8 +14,13 @@ class TubekitOptions {
     this.appId,
     this.loadTimeout = const Duration(seconds: 40),
     this.progressInterval = const Duration(milliseconds: 250),
+    this.speed = 1,
+    this.volume = 100,
+    this.showAnnotations = true,
+    this.parameters = const {},
     this.onLinkTap,
-  });
+  }) : assert(speed > 0),
+       assert(volume >= 0 && volume <= 100);
 
   /// Starts once more than half of the player is visible, as YouTube requires.
   /// Browsers usually allow this only together with [mute].
@@ -49,6 +54,20 @@ class TubekitOptions {
 
   /// How often the position updates while playing.
   final Duration progressInterval;
+
+  /// The speed to start with.
+  final double speed;
+
+  /// The volume to start with, from 0 to 100. iOS ignores it.
+  final int volume;
+
+  /// Whether YouTube shows annotations over the video.
+  final bool showAnnotations;
+
+  /// Any other [player parameters](https://developers.google.com/youtube/player_parameters#Parameters),
+  /// such as `{'color': 'white'}`. They win over what tubekit sets, except for
+  /// those that identify the app.
+  final Map<String, Object> parameters;
 
   /// Called for links tapped in the player, such as the video title. Return
   /// true when handled; otherwise the link opens outside the app. Not called

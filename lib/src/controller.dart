@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show Widget;
+// Newer Flutter versions export this, 3.29 does not.
+// ignore: unnecessary_import
 import 'package:meta/meta.dart' show internal;
 import 'package:url_launcher/url_launcher.dart';
 import 'coordinator.dart';
@@ -33,7 +35,14 @@ class TubekitController extends ChangeNotifier
   }) : _source = source,
        _coordinator = coordinator ?? TubekitCoordinator.instance,
        engine = engine ?? createEngine(),
-       _value = TubekitValue(videoId: source.videoId, isMuted: options.mute),
+       _speed = options.speed,
+       _value = TubekitValue(
+         videoId: source.videoId,
+         isMuted: options.mute,
+         volume: options.volume,
+         speed: options.speed,
+         captionLanguage: options.captionLanguage,
+       ),
        _autoPlayPending = options.autoPlay {
     _subscription = this.engine.events.listen(_onEvent);
   }
@@ -67,6 +76,15 @@ class TubekitController extends ChangeNotifier
   Duration _lastSaved = Duration.zero;
   EngineOwnFullscreen? _androidFullscreen;
 
+  /// The speed asked for. YouTube may go back to 1 with the next video.
+  double _speed;
+  String? _lastCaptions;
+  final _waiting = <Completer<bool>>[];
+  ({Duration start, Duration end})? _repeat;
+  bool _repeatJumped = false;
+  Timer? _sleepTimer;
+  DateTime? _sleepAt;
+
   @override
   TubekitValue get value => _value;
 
@@ -88,8 +106,10 @@ class TubekitController extends ChangeNotifier
 
   set _state(TubekitValue next) {
     if (_disposed || next == _value) return;
+    final fullscreen = next.isFullscreen != _value.isFullscreen;
     _value = next;
     notifyListeners();
+    if (fullscreen) _emit(TubekitFullscreenChanged(next.isFullscreen));
   }
 
   void _emit(TubekitEvent event) {
@@ -136,7 +156,14 @@ class TubekitController extends ChangeNotifier
       await engine.load(config);
     } catch (e) {
       if (load == _load) {
-        _fail(TubekitError(TubekitErrorType.unknown, details: '$e'));
+        _fail(
+          TubekitError(
+            e is UnsupportedError
+                ? TubekitErrorType.unsupportedPlatform
+                : TubekitErrorType.unknown,
+            details: '$e',
+          ),
+        );
       }
       return;
     }
@@ -151,6 +178,25 @@ class TubekitController extends ChangeNotifier
     );
     // The view exists only once the engine loaded.
     notifyListeners();
+  }
+
+  /// Completes with true once the player is ready, or with false when it fails
+  /// or is disposed first. Needs a `TubekitPlayer` on screen, or [initialize].
+  Future<bool> waitUntilReady() {
+    if (_engineReady && !_disposed) return Future.value(true);
+    if (_disposed || _value.status == TubekitStatus.error) {
+      return Future.value(false);
+    }
+    final done = Completer<bool>();
+    _waiting.add(done);
+    return done.future;
+  }
+
+  void _answerWaiting(bool ready) {
+    for (final c in _waiting) {
+      c.complete(ready);
+    }
+    _waiting.clear();
   }
 
   Future<Duration?> _startOf(TubekitSource source) async {
@@ -192,6 +238,8 @@ class TubekitController extends ChangeNotifier
           'listType': 'playlist',
           'list': _source.playlistId!,
         },
+        if (!o.showAnnotations) 'iv_load_policy': 3,
+        ...o.parameters,
       },
     );
   }
@@ -202,6 +250,7 @@ class TubekitController extends ChangeNotifier
     if (_disposed) return;
     _savePosition();
     _source = source;
+    _repeat = null;
     _progress.value = const TubekitProgress();
     _lastSaved = Duration.zero;
     _autoPlayPending = false;
@@ -212,6 +261,7 @@ class TubekitController extends ChangeNotifier
       isMuted: _value.isMuted,
       speed: _value.speed,
       isFullscreen: _value.isFullscreen,
+      captionLanguage: _value.captionLanguage,
       error: _value.error,
     );
     if (!_engineReady) {
@@ -246,6 +296,11 @@ class TubekitController extends ChangeNotifier
   Future<void> retry() async {
     if (_disposed) return;
     _autoPlayPending = true;
+    // The new player starts with the captions of the options.
+    _state = _value.copyWith(
+      captionLanguage: () => options.captionLanguage,
+      error: _value.error,
+    );
     await _start();
   }
 
@@ -343,7 +398,83 @@ class TubekitController extends ChangeNotifier
 
   /// Sets the speed. YouTube supports 0.25 to 2.
   Future<void> setSpeed(double speed) async {
+    _speed = speed;
     await _call('setPlaybackRate', [speed]);
+  }
+
+  /// The speeds YouTube offers for this video.
+  Future<List<double>> availableSpeeds() async {
+    final speeds = await _call('getAvailablePlaybackRates');
+    return [
+      if (speeds is List)
+        for (final s in speeds)
+          if (s is num) s.toDouble(),
+    ];
+  }
+
+  /// Sets the volume relative to now, for example for volume keys.
+  Future<void> changeVolumeBy(int difference) async {
+    final volume = (_value.volume + difference).clamp(0, 100);
+    _state = _value.copyWith(volume: volume, error: _value.error);
+    await setVolume(volume);
+  }
+
+  /// Jumps to the newest moment of a live stream, and plays.
+  Future<void> goToLive() async {
+    await _call('seekTo', [_progress.value.duration.inSeconds + 3600, true]);
+    await play();
+  }
+
+  /// The part that repeats, or null.
+  ({Duration start, Duration end})? get repeatRange => _repeat;
+
+  /// Repeats one part of the video, for practising music or a language.
+  /// Loading another video ends it.
+  Future<void> setRepeatRange(Duration start, Duration end) async {
+    if (start.isNegative || end <= start) {
+      throw ArgumentError(
+        'The range must have a length and start at 0 or later',
+      );
+    }
+    if (_disposed) return;
+    _repeat = (start: start, end: end);
+    _repeatJumped = false;
+    notifyListeners();
+    final p = _progress.value.position;
+    if (p < start || p >= end) await seekTo(start);
+  }
+
+  /// Stops repeating.
+  void clearRepeatRange() {
+    if (_disposed || _repeat == null) return;
+    _repeat = null;
+    notifyListeners();
+  }
+
+  /// When the sleep timer pauses the video, or null.
+  DateTime? get sleepAt => _sleepAt;
+
+  /// Pauses after a while. Null cancels it.
+  void setSleepTimer(Duration? after) {
+    if (_disposed) return;
+    _sleepTimer?.cancel();
+    _sleepAt = after == null ? null : DateTime.now().add(after);
+    _sleepTimer =
+        after == null
+            ? null
+            : Timer(after, () {
+              _sleepAt = null;
+              notifyListeners();
+              unawaited(pause());
+            });
+    notifyListeners();
+  }
+
+  /// A link to share, by default to the current position.
+  Uri shareUrl({bool atPosition = true}) {
+    final id = _value.videoId;
+    final source = id == null ? _source : TubekitSource.video(id);
+    return source.shareUrl(at: atPosition ? _progress.value.position : null);
   }
 
   /// The caption tracks of the video. Empty before playback starts.
@@ -362,7 +493,28 @@ class TubekitController extends ChangeNotifier
 
   /// Shows captions in a language, or hides them with null.
   Future<void> setCaptions(String? languageCode) async {
+    if (languageCode != null) _lastCaptions = languageCode;
+    _state = _value.copyWith(
+      captionLanguage: () => languageCode,
+      error: _value.error,
+    );
     await _call('setCaptions', [languageCode]);
+  }
+
+  /// Hides the captions, or shows them in the language used last, in
+  /// [TubekitOptions.captionLanguage] or in the first there is. Returns whether
+  /// they are shown now.
+  Future<bool> toggleCaptions() async {
+    if (_value.captionLanguage != null) {
+      await setCaptions(null);
+      return false;
+    }
+    final tracks = await captionTracks();
+    if (tracks.isEmpty) return false;
+    final codes = [for (final t in tracks) t.languageCode];
+    final wanted = _lastCaptions ?? options.captionLanguage;
+    await setCaptions(codes.contains(wanted) ? wanted : codes.first);
+    return true;
   }
 
   /// Sets the caption size, from -1 (small) to 3 (largest). 0 is normal.
@@ -379,6 +531,22 @@ class TubekitController extends ChangeNotifier
 
   /// Plays the video at [index] of a YouTube playlist.
   Future<void> playVideoAt(int index) async => _call('playVideoAt', [index]);
+
+  /// The video ids of a YouTube playlist. Empty for a single video.
+  Future<List<String>> playlistVideoIds() async {
+    final ids = await _call('getPlaylist');
+    return [
+      if (ids is List)
+        for (final id in ids)
+          if (id is String) id,
+    ];
+  }
+
+  /// The place of the current video in a YouTube playlist, or -1.
+  Future<int> playlistIndex() async {
+    final index = await _call('getPlaylistIndex');
+    return index is num ? index.toInt() : -1;
+  }
 
   /// Shuffles a YouTube playlist.
   Future<void> setShuffle(bool shuffle) async => _call('setShuffle', [shuffle]);
@@ -509,6 +677,11 @@ class TubekitController extends ChangeNotifier
           error: _value.error,
         );
         if (changed) _emit(TubekitVideoChanged(event.videoId));
+        if (changed && _speed != 1) {
+          unawaited(_call('setPlaybackRate', [_speed]));
+        }
+      case EngineQualityChanged(:final quality):
+        _state = _value.copyWith(quality: quality, error: _value.error);
       case EngineErrorCode(:final code):
         _fail(TubekitError.fromCode(code));
       case EngineLoadFailed(:final details):
@@ -537,11 +710,19 @@ class TubekitController extends ChangeNotifier
     if (options.loop && _source.playlistId != null) {
       unawaited(_call('setLoop', [true]));
     }
+    bool asked(String method) => _queue.any((c) => c.method == method);
+    if (_speed != 1 && !asked('setPlaybackRate')) {
+      unawaited(_call('setPlaybackRate', [_speed]));
+    }
+    if (_value.volume != 100 && !asked('setVolume')) {
+      unawaited(_call('setVolume', [_value.volume]));
+    }
     final waiting = [..._queue];
     _queue.clear();
     for (final c in waiting) {
       unawaited(_call(c.method, c.args).then(c.done.complete));
     }
+    _answerWaiting(true);
     _emit(const TubekitReady());
     _maybeAutoPlay();
   }
@@ -577,8 +758,9 @@ class TubekitController extends ChangeNotifier
         if (id != null) _store((s) => s.remove(id));
         _emit(const TubekitEnded());
         // Looping here keeps working after load(), unlike the loop parameter.
-        if (options.loop && _source.playlistId == null) {
-          unawaited(seekTo(_source.startAt ?? Duration.zero));
+        final repeat = _repeat;
+        if (repeat != null || (options.loop && _source.playlistId == null)) {
+          unawaited(seekTo(repeat?.start ?? _source.startAt ?? Duration.zero));
           unawaited(play());
         }
       default:
@@ -598,6 +780,16 @@ class TubekitController extends ChangeNotifier
       speed: p.speed,
       error: _value.error,
     );
+    final repeat = _repeat;
+    if (repeat != null) {
+      // Positions from before the jump may still arrive after it.
+      if (p.position < repeat.end) _repeatJumped = false;
+      if (p.position >= repeat.end && _value.isPlaying && !_repeatJumped) {
+        _repeatJumped = true;
+        unawaited(seekTo(repeat.start));
+        return;
+      }
+    }
     if (_value.isPlaying &&
         (p.position - _lastSaved).abs() >= const Duration(seconds: 5)) {
       _savePosition();
@@ -607,7 +799,10 @@ class TubekitController extends ChangeNotifier
   void _fail(TubekitError error) {
     if (_disposed) return;
     _loadTimer?.cancel();
-    if (!_engineReady) _dropQueue();
+    if (!_engineReady) {
+      _dropQueue();
+      _answerWaiting(false);
+    }
     _state = _value.copyWith(status: TubekitStatus.error, error: error);
     _emit(TubekitFailed(error));
   }
@@ -647,7 +842,9 @@ class TubekitController extends ChangeNotifier
     _savePosition();
     _disposed = true;
     _loadTimer?.cancel();
+    _sleepTimer?.cancel();
     _dropQueue();
+    _answerWaiting(false);
     _coordinator.release(this);
     unawaited(_subscription.cancel());
     unawaited(_events.close());

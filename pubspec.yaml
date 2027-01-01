@@ -1,6 +1,6 @@
 name: tubekit
-description: YouTube player for Flutter built on the official IFrame API, with fullscreen, custom controls, feeds, playlists, resume and typed errors.
-version: 0.1.0-dev.2
+description: YouTube player on the official IFrame API, with fullscreen, custom controls, captions, chapters, feeds, a floating player, playlists and resume.
+version: 0.1.0-dev.3
 repository: https://github.com/abdulhadinaeem/tubekit
 issue_tracker: https://github.com/abdulhadinaeem/tubekit/issues
 topics: [youtube, video, player, video-player, shorts]

@@ -6,6 +6,7 @@ import '../controller.dart';
 import '../error.dart';
 import '../value.dart';
 import 'controls.dart';
+import 'floating.dart';
 import 'icons.dart';
 import 'theme.dart';
 
@@ -16,11 +17,15 @@ class TubekitPlayer extends StatefulWidget {
     super.key,
     required this.controller,
     this.controls = TubekitControls.youtube,
+    this.config = const TubekitControlsConfig(),
     this.aspectRatio = 16 / 9,
     this.borderRadius = BorderRadius.zero,
     this.theme = const TubekitTheme(),
     this.labels = const TubekitLabels(),
     this.pauseWhenHidden = true,
+    this.resumeWhenVisible = false,
+    this.floatWhenScrolledAway = false,
+    this.floatingWidth = 356,
     this.autofocus = false,
     this.errorBuilder,
     this.loadingBuilder,
@@ -34,6 +39,9 @@ class TubekitPlayer extends StatefulWidget {
 
   /// Which controls to show.
   final TubekitControls controls;
+
+  /// Buttons and gestures of the controls below and over the video.
+  final TubekitControlsConfig config;
 
   /// Width divided by height of the video. Use 9 / 16 for Shorts.
   final double aspectRatio;
@@ -51,6 +59,19 @@ class TubekitPlayer extends StatefulWidget {
   /// app is in the background. YouTube does not allow playback that the viewer
   /// can't see, so turn this off only if you pause it yourself.
   final bool pauseWhenHidden;
+
+  /// Whether a video paused by [pauseWhenHidden] goes on when it is visible
+  /// again.
+  final bool resumeWhenVisible;
+
+  /// Keeps playing in a small player in the corner when a playing video is
+  /// scrolled away. Not on web, where moving the player would reload it; there
+  /// it pauses.
+  final bool floatWhenScrolledAway;
+
+  /// The width of the floating player. YouTube asks for at least 200 by 200, and
+  /// 356 wide gives a 16:9 video that height.
+  final double floatingWidth;
 
   /// Whether keyboard shortcuts work without a click first.
   final bool autofocus;
@@ -82,7 +103,7 @@ class TubekitPlayer extends StatefulWidget {
 }
 
 class _TubekitPlayerState extends State<TubekitPlayer>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, AutomaticKeepAliveClientMixin {
   /// Moves the same platform view between the page and fullscreen.
   final _viewKey = GlobalKey();
   final _positions = <ScrollPosition>[];
@@ -92,6 +113,21 @@ class _TubekitPlayerState extends State<TubekitPlayer>
   bool _checkScheduled = false;
   bool _wasVisible = false;
   bool _appHidden = false;
+  bool _pausedByUs = false;
+
+  OverlayEntry? _floating;
+  bool _floatingClosed = false;
+
+  /// Where the page was scrolled to when the video was last visible.
+  double? _scrolledTo;
+
+  bool get _canFloat =>
+      widget.floatWhenScrolledAway && !_c.engine.hasOwnFullscreen;
+
+  /// A list must not drop the player while it floats, or is about to.
+  @override
+  bool get wantKeepAlive =>
+      _canFloat && (_floating != null || _c.value.isPlaying);
 
   TubekitController get _c => widget.controller;
   bool get _youtube => widget.controls == TubekitControls.youtube;
@@ -131,7 +167,9 @@ class _TubekitPlayerState extends State<TubekitPlayer>
     super.didUpdateWidget(old);
     if (old.controller != _c) {
       _detach(old.controller);
+      _stopFloating();
       _wasVisible = false;
+      _pausedByUs = false;
       _attach();
     }
     _scheduleCheck();
@@ -140,7 +178,10 @@ class _TubekitPlayerState extends State<TubekitPlayer>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    TickerMode.of(context); // Changes when another page covers this one.
+    // Changes when another page covers this one. The replacement needs a newer
+    // Flutter than this package does.
+    // ignore: deprecated_member_use
+    TickerMode.of(context);
     _stopFollowingScroll();
     var state = context.findAncestorStateOfType<ScrollableState>();
     while (state != null) {
@@ -189,22 +230,104 @@ class _TubekitPlayerState extends State<TubekitPlayer>
   void _check() {
     if (!mounted || _c.isDisposed) return;
     final fraction = _visibleFraction();
+    if (fraction > 0) {
+      _scrolledTo = _positions.firstOrNull?.pixels;
+      _floatingClosed = false;
+      if (_floating != null) _stopFloating();
+    } else if (_shouldFloat()) {
+      _startFloating();
+      _c.setVisibility(1);
+      return;
+    } else {
+      _stopFloating();
+    }
     if (widget.pauseWhenHidden &&
         _wasVisible &&
         fraction == 0 &&
         _c.value.isPlaying) {
+      _pausedByUs = true;
       unawaited(_c.pause());
+    }
+    if (fraction > 0.5 && _pausedByUs) {
+      _pausedByUs = false;
+      if (widget.resumeWhenVisible) unawaited(_c.play());
     }
     _wasVisible = fraction > 0;
     _c.setVisibility(fraction);
   }
 
+  // Floating -----------------------------------------------------------------
+
+  /// Only when it was scrolled away, not under another page or in the
+  /// background.
+  bool _shouldFloat() =>
+      _canFloat &&
+      !_floatingClosed &&
+      !_appHidden &&
+      _positions.isNotEmpty &&
+      _pageShown &&
+      (_floating != null || (_wasVisible && _c.value.isPlaying));
+
+  /// Whether no other page covers this one.
+  // ignore: deprecated_member_use
+  bool get _pageShown => TickerMode.getNotifier(context).value;
+
+  void _startFloating() {
+    if (_floating != null) return;
+    final entry =
+        _floating = OverlayEntry(
+          builder:
+              (context) => FloatingPlayer(
+                controller: _c,
+                video: _video(context),
+                aspectRatio: widget.aspectRatio,
+                width: widget.floatingWidth,
+                theme: widget.theme,
+                labels: widget.labels,
+                onRestore: _scrollBack,
+                onClose: () {
+                  _floatingClosed = true;
+                  _stopFloating();
+                  unawaited(_c.pause());
+                },
+              ),
+        );
+    setState(() {});
+    Overlay.of(context, rootOverlay: true).insert(entry);
+  }
+
+  void _stopFloating({bool disposing = false}) {
+    final entry = _floating;
+    if (entry == null) return;
+    _floating = null;
+    entry
+      ..remove()
+      ..dispose();
+    if (!disposing) {
+      setState(() {});
+      updateKeepAlive();
+    }
+  }
+
+  void _scrollBack() {
+    final to = _scrolledTo, position = _positions.firstOrNull;
+    if (to == null || position == null) return;
+    unawaited(
+      position.animateTo(
+        to,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      ),
+    );
+  }
+
   double _visibleFraction() {
     if (_appHidden) return 0;
     if (_c.value.isFullscreen) return 1;
-    if (!TickerMode.getNotifier(context).value) return 0;
+    if (!_pageShown) return 0;
     final own = _rect(context);
-    if (own == null || own.isEmpty) return 0;
+    // A list gives a child it keeps but does not show no finite place.
+    if (own == null || !own.isFinite || own.isEmpty) return 0;
     final view = View.of(context);
     var seen = own.intersect(
       Offset.zero & (view.physicalSize / view.devicePixelRatio),
@@ -234,6 +357,10 @@ class _TubekitPlayerState extends State<TubekitPlayer>
       if (_c.value.isFullscreen && _route == null) _enter();
       if (!_c.value.isFullscreen && _route != null) _leave();
     }
+    // Only a tap or a call starts a video that is paused, so it is not ours now.
+    if (_c.value.isPlaying) _pausedByUs = false;
+    updateKeepAlive();
+    _floating?.markNeedsBuild();
     setState(() {});
   }
 
@@ -344,13 +471,17 @@ class _TubekitPlayerState extends State<TubekitPlayer>
     controller: _c,
     theme: widget.theme,
     labels: widget.labels,
+    config: widget.config,
   );
 
   Widget _video(BuildContext context) {
     final v = _c.value;
     final error = v.error;
     return CallbackShortcuts(
-      bindings: _youtube ? const {} : playerShortcuts(_c),
+      bindings:
+          _youtube
+              ? const {}
+              : playerShortcuts(_c, speeds: widget.config.speeds),
       child: Focus(
         autofocus: widget.autofocus,
         canRequestFocus: !_youtube,
@@ -372,11 +503,13 @@ class _TubekitPlayerState extends State<TubekitPlayer>
                 label: widget.labels.loading,
                 child: widget.loadingBuilder?.call(context) ?? const SizedBox(),
               )
-            else if (widget.controls == TubekitControls.overlay)
+            else if (widget.controls == TubekitControls.overlay &&
+                _floating == null)
               OverlayControls(
                 controller: _c,
                 theme: widget.theme,
                 labels: widget.labels,
+                config: widget.config,
               ),
           ],
         ),
@@ -386,7 +519,10 @@ class _TubekitPlayerState extends State<TubekitPlayer>
 
   @override
   Widget build(BuildContext context) {
-    final elsewhere = _c.value.isFullscreen && !_c.engine.hasOwnFullscreen;
+    super.build(context);
+    final elsewhere =
+        _floating != null ||
+        (_c.value.isFullscreen && !_c.engine.hasOwnFullscreen);
     final video = AspectRatio(
       aspectRatio: widget.aspectRatio,
       child: ClipRRect(
@@ -400,7 +536,8 @@ class _TubekitPlayerState extends State<TubekitPlayer>
     if (widget.controls != TubekitControls.below) return video;
     return Column(
       mainAxisSize: MainAxisSize.min,
-      children: [video, if (!elsewhere) _bar()],
+      // The bar keeps its place while floating, or the page would jump.
+      children: [video, if (!elsewhere || _floating != null) _bar()],
     );
   }
 
@@ -408,6 +545,7 @@ class _TubekitPlayerState extends State<TubekitPlayer>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _stopFollowingScroll();
+    _stopFloating(disposing: true);
     final c = _c;
     final route = _route;
     _route = null;
