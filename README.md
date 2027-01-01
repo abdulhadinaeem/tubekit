@@ -177,6 +177,8 @@ lists what replaces what.
   error 153, autoplay, slow loading, app review
 - [Migration guide](https://github.com/abdulhadinaeem/tubekit/blob/main/doc/migration.md)
 - [Example app](https://github.com/abdulhadinaeem/tubekit/tree/main/example)
+- [Playing YouTube videos in Flutter: 6 problems and their fixes](https://medium.com/@abdulhadi4it/playing-youtube-videos-in-flutter-6-problems-i-hit-and-how-i-fixed-them-ebf36a2cd84e):
+  the story behind the package
 - [API reference](https://pub.dev/documentation/tubekit/latest/)
 
 Found a bug or missing something?
