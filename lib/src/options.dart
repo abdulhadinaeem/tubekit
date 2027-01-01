@@ -10,9 +10,9 @@ class TubekitOptions {
     this.loop = false,
     this.captionLanguage,
     this.interfaceLanguage,
-    this.privacyEnhanced = true,
+    this.privacyEnhanced = false,
     this.appId,
-    this.loadTimeout = const Duration(seconds: 30),
+    this.loadTimeout = const Duration(seconds: 40),
     this.progressInterval = const Duration(milliseconds: 250),
     this.onLinkTap,
   });
@@ -33,7 +33,9 @@ class TubekitOptions {
   /// The language of YouTube's own controls, such as `en`.
   final String? interfaceLanguage;
 
-  /// Uses `youtube-nocookie.com`.
+  /// Uses `youtube-nocookie.com`, where YouTube sets no cookies until the video
+  /// plays. The first video after an app is installed can take much longer to
+  /// load this way.
   final bool privacyEnhanced;
 
   /// How the app identifies itself to YouTube, such as `com.example.app`.
@@ -42,6 +44,7 @@ class TubekitOptions {
   final String? appId;
 
   /// How long the player may take to get ready before it fails with a timeout.
+  /// Halfway, it is loaded again once.
   final Duration loadTimeout;
 
   /// How often the position updates while playing.

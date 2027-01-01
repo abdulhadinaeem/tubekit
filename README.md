@@ -3,10 +3,10 @@
 A YouTube player for Flutter, built on YouTube's official
 [IFrame Player API](https://developers.google.com/youtube/iframe_api_reference).
 
-> **Preview.** Not ready for production, and the API may change. Tested on web and
-> on an Android emulator with Flutter 3.29. iOS, macOS, real phones and browser
-> fullscreen are not tested yet. On a slow emulator, playback stalled during quick
-> fullscreen changes; this is being looked into.
+> **Preview.** Not ready for production, and the API may change. Tested with
+> Flutter 3.29 on web, an iPhone 11 and an Android emulator. macOS, Android
+> phones and browser fullscreen are not tested yet. On a slow emulator, playback
+> stalled during quick fullscreen changes; this is being looked into.
 
 - Fullscreen that never reloads the video
 - YouTube's own controls, a bar below the video, controls over it, or none
@@ -24,7 +24,7 @@ play in the background.
 
 ```yaml
 dependencies:
-  tubekit: ^0.1.0-dev.1
+  tubekit: ^0.1.0-dev.2
 ```
 
 Android needs the internet permission in release builds, and macOS needs the

@@ -76,7 +76,7 @@ void main() {
       final events = <TubekitEvent>[];
       c.events.listen(events.add);
       c.initialize();
-      async.elapse(const Duration(seconds: 29));
+      async.elapse(const Duration(seconds: 39));
       expect(c.value.error, isNull);
       async.elapse(const Duration(seconds: 2));
       expect(c.value.error?.type, TubekitErrorType.timeout);
@@ -87,10 +87,65 @@ void main() {
       async.flushMicrotasks();
       expect(c.value.error, isNull);
       expect(c.value.status, TubekitStatus.ready);
-      expect(engine.loads, hasLength(2));
+      expect(engine.loads, hasLength(3));
       async.elapse(const Duration(minutes: 5));
       expect(c.value.error, isNull);
     });
+  });
+
+  test('loads once more when the first load hangs', () {
+    fakeAsync((async) {
+      engine.autoReady = false;
+      final c = make();
+      final events = <TubekitEvent>[];
+      c.events.listen(events.add);
+      c.initialize();
+      c.play();
+      async.elapse(const Duration(seconds: 19));
+      expect(engine.loads, hasLength(1));
+      engine.autoReady = true;
+      async.elapse(const Duration(seconds: 2));
+      expect(engine.loads, hasLength(2));
+      expect(c.value.status, TubekitStatus.ready);
+      expect(events.single, isA<TubekitReady>());
+      // What was asked while it hung still happens.
+      expect(engine.methods, ['playVideo']);
+      async.elapse(const Duration(minutes: 5));
+      expect(engine.loads, hasLength(2));
+      expect(c.value.error, isNull);
+    });
+  });
+
+  test('does not load again after dispose or for a replaced video', () {
+    fakeAsync((async) {
+      engine.autoReady = false;
+      final c = make();
+      c.initialize();
+      async.elapse(const Duration(seconds: 15));
+      c.load(TubekitSource.video('jNQXAC9IVRw'));
+      async.elapse(const Duration(seconds: 15));
+      expect(engine.loads, hasLength(2));
+      async.elapse(const Duration(seconds: 6));
+      expect(engine.loads, hasLength(3));
+      expect(engine.loads.last.videoId, 'jNQXAC9IVRw');
+      c.dispose();
+      async.elapse(const Duration(minutes: 5));
+      expect(engine.loads, hasLength(3));
+    });
+  });
+
+  test('uses the standard address unless privacy mode is asked for', () async {
+    await make().initialize();
+    expect(engine.loads.last.host, 'https://www.youtube.com');
+    final own = FakePlayerEngine();
+    final c = TubekitController(
+      source: TubekitSource.video('jNQXAC9IVRw'),
+      options: const TubekitOptions(privacyEnhanced: true),
+      engine: own,
+    );
+    addTearDown(c.dispose);
+    await c.initialize();
+    expect(own.loads.single.host, 'https://www.youtube-nocookie.com');
   });
 
   test('commands do not wait forever after a failed load', () async {

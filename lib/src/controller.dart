@@ -121,8 +121,19 @@ class TubekitController extends ChangeNotifier
     );
     final startAt = await _startOf(_source);
     if (_disposed || load != _load) return;
+    await _loadEngine(load, _config(startAt));
+  }
+
+  /// YouTube's page sometimes hangs, mostly on the first load after an app is
+  /// installed, and then only loading it again helps. So that happens once, at
+  /// half the time limit.
+  Future<void> _loadEngine(
+    int load,
+    EngineConfig config, {
+    bool again = false,
+  }) async {
     try {
-      await engine.load(_config(startAt));
+      await engine.load(config);
     } catch (e) {
       if (load == _load) {
         _fail(TubekitError(TubekitErrorType.unknown, details: '$e'));
@@ -132,8 +143,11 @@ class TubekitController extends ChangeNotifier
     if (_disposed || load != _load || _engineReady) return;
     if (_value.status != TubekitStatus.loading) return;
     _loadTimer = Timer(
-      options.loadTimeout,
-      () => _fail(const TubekitError(TubekitErrorType.timeout)),
+      options.loadTimeout ~/ 2,
+      () =>
+          again
+              ? _fail(const TubekitError(TubekitErrorType.timeout))
+              : unawaited(_loadEngine(load, config, again: true)),
     );
     // The view exists only once the engine loaded.
     notifyListeners();
